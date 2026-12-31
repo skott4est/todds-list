@@ -1,6 +1,6 @@
 import { lists } from './lists.js';
 import { lookups } from './lookups.js';
-import { synced, open, createSpace, spaceExists } from './store.js';
+import { synced, open, account, enter } from './store.js';
 
 const $ = id => document.getElementById(id);
 const main = $('main'), back = $('back'), sheet = $('sheet'), title = $('title');
@@ -29,11 +29,9 @@ const CHECK = 'M5 12.5l4.5 4.5L19 7.5';
 const PIN = 'M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z';
 
 const URL_RE = /https?:\/\/\S+/;
-const cleanCode = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
-const prettyCode = c => c.match(/.{1,4}/g).join('-');
-function newCode() {
-  const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  return [...crypto.getRandomValues(new Uint8Array(12))].map(n => abc[n % abc.length]).join('');
+function newToken() {
+  const abc = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  return [...crypto.getRandomValues(new Uint8Array(20))].map(n => abc[n % abc.length]).join('');
 }
 
 // ---- light / dark: follows the phone until the toggle is used ----
@@ -63,9 +61,9 @@ let current = null; // open list, null on the home screen
 let openId = null; // item shown in the sheet
 let pending = null; // lookup being confirmed in the sheet
 
-// ---- launch parameters: invite link (?c=) and Android share (?title=&text=&url=) ----
+// ---- launch parameters: invite link (?i=) and Android share (?title=&text=&url=) ----
 const params = new URLSearchParams(location.search);
-const invite = cleanCode(params.get('c') || '');
+if (params.get('i')) mem.set('invite', params.get('i').replace(/[^A-Za-z0-9]/g, ''));
 let shared = null;
 {
   const text = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean).join('\n');
@@ -80,12 +78,96 @@ function parsePlace(raw) {
   return url ? { text: text || url, url } : { text: raw.trim() };
 }
 
+// ---- accounts: sign in, then get in as a member (by invite, or as the first account) ----
+let acct = null, user = null;
+
+const AUTH_ERRORS = {
+  'auth/invalid-credential': 'Wrong email or password',
+  'auth/wrong-password': 'Wrong email or password',
+  'auth/user-not-found': 'Wrong email or password',
+  'auth/email-already-in-use': 'That email has an account. Sign in.',
+  'auth/weak-password': 'Password needs 6 or more characters',
+  'auth/invalid-email': 'Check the email address',
+  'auth/missing-password': 'Enter a password',
+  'auth/missing-email': 'Enter your email',
+  'auth/too-many-requests': 'Too many tries. Wait a minute.',
+  'auth/network-request-failed': 'No connection',
+  'auth/operation-not-allowed': 'Email sign-in is off in Firebase',
+};
+const authError = e => AUTH_ERRORS[e?.code] || e?.code || 'Something went wrong';
+
+async function boot() {
+  if (!synced) return start();
+  try { acct = await account(onUser); }
+  catch (e) { console.error(e); gate(h('p', { class: 'err' }, 'No connection'), h('button', { class: 'btn quiet', onclick: () => location.reload() }, 'Retry')); }
+}
+
+async function onUser(u) {
+  user = u;
+  if (!u) return showSignIn();
+  const invite = mem.get('invite');
+  if (mem.get('member') === u.uid && !invite) return start(); // known member: open at once, even offline
+  gate();
+  let ok;
+  try { ok = await enter(u.uid, invite); }
+  catch (e) { console.error(e); return showLocked('No connection'); }
+  mem.set('invite', null);
+  if (!ok) return showLocked('Invite needed');
+  mem.set('member', u.uid);
+  start();
+}
+
+function gate(...kids) {
+  title.textContent = "Todd's List";
+  back.hidden = true;
+  $('people').hidden = true;
+  main.replaceChildren(h('div', { class: 'join' }, ...kids));
+}
+
+function showSignIn() {
+  mem.set('member', null);
+  const invited = !!mem.get('invite');
+  const err = h('p', { class: 'err', role: 'alert' });
+  const email = h('input', { type: 'email', id: 'email', placeholder: 'Email', 'aria-label': 'Email', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
+  const password = h('input', { type: 'password', id: 'password', placeholder: 'Password', 'aria-label': 'Password', autocomplete: invited ? 'new-password' : 'current-password' });
+  const run = action => async e => {
+    e.preventDefault();
+    err.textContent = '';
+    try { await action(); } catch (x) { err.textContent = authError(x); }
+  };
+  const signIn = run(() => acct.signIn(email.value.trim(), password.value));
+  const signUp = run(() => acct.signUp(email.value.trim(), password.value));
+  const reset = run(async () => { await acct.reset(email.value.trim()); err.textContent = 'Check your email'; });
+  // Enter submits the first button: "Create account" when arriving by invite.
+  const a = h('button', { class: 'btn', type: 'submit' }, invited ? 'Create account' : 'Sign in');
+  const b = h('button', { class: 'btn quiet', type: 'button', onclick: invited ? signIn : signUp }, invited ? 'Sign in' : 'Create account');
+  gate(h('form', { class: 'join', style: 'padding:0', onsubmit: invited ? signUp : signIn }, email, password, a, b),
+    err, h('button', { class: 'link', type: 'button', onclick: reset }, 'Reset password'));
+}
+
+function showLocked(message) {
+  gate(h('p', { class: 'meta', style: 'margin:0' }, user.email), h('p', { class: 'err' }, message),
+    h('button', { class: 'btn quiet', onclick: () => location.reload() }, 'Retry'),
+    h('button', { class: 'link', onclick: signOut }, 'Sign out'));
+}
+
+async function signOut() {
+  mem.set('member', null);
+  try { await acct.signOut(); } catch {}
+  location.reload();
+}
+
 // ---- start ----
-async function start(code) {
+async function start() {
   $('people').hidden = !synced;
   route();
   try {
-    store = await open(code, next => { items = next; renderItems(); });
+    store = await open(next => { items = next; renderItems(); }, e => {
+      console.error(e); // no longer a member, or rules changed
+      mem.set('member', null);
+      started = false;
+      showLocked('Invite needed');
+    });
   } catch (e) {
     console.error(e);
     return;
@@ -96,41 +178,6 @@ async function start(code) {
     shared = null;
     location.hash = target.id;
   }
-}
-
-async function join(code, onError) {
-  try {
-    if (!(await spaceExists(code))) throw new Error('Code not found');
-  } catch (e) {
-    if (onError) return onError(navigator.onLine ? e.message : 'No connection');
-    return showJoin(e.message);
-  }
-  mem.set('code', code);
-  start(code);
-}
-
-function showJoin(message = '') {
-  title.textContent = "Todd's List";
-  back.hidden = true;
-  $('people').hidden = true;
-  const err = h('p', { class: 'err', role: 'alert' }, message);
-  const input = h('input', { type: 'text', id: 'code', placeholder: 'Code', 'aria-label': 'Code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
-  const fail = m => { err.textContent = m; };
-  main.replaceChildren(h('div', { class: 'join' },
-    h('button', { class: 'btn', onclick: async () => {
-      const code = newCode();
-      try { await createSpace(code); } catch { return fail('No connection'); }
-      mem.set('code', code);
-      start(code);
-    } }, 'New'),
-    h('div', { class: 'or' }),
-    h('form', { class: 'join', style: 'padding:0', onsubmit: e => {
-      e.preventDefault();
-      const code = cleanCode(input.value);
-      if (code) join(code, fail);
-    } }, input, h('button', { class: 'btn quiet' }, 'Join')),
-    err,
-  ));
 }
 
 // ---- home: one tile per list. The open list lives in the URL hash, so the
@@ -276,24 +323,22 @@ async function confirmAdd(list, raw, input) {
 }
 
 $('people').addEventListener('click', () => {
-  const code = mem.get('code');
-  const link = `${location.origin}${location.pathname}?c=${code}`;
+  // Each tap makes a fresh single-use invite link.
   const invite = h('button', { class: 'btn grow', onclick: async () => {
+    const token = newToken();
+    store.invite(token);
+    const link = `${location.origin}${location.pathname}?i=${token}`;
     try {
       if (navigator.share) await navigator.share({ title: "Todd's List", url: link });
-      else { await navigator.clipboard.writeText(link); invite.textContent = 'Copied'; }
+      else { await navigator.clipboard.writeText(link); invite.textContent = 'Link copied'; }
     } catch {}
   } }, 'Invite');
   openSheet(
-    h('p', { class: 'code' }, prettyCode(code)),
-    h('div', { class: 'row' }, invite,
-      h('button', { class: 'btn danger', onclick: () => { mem.set('code', null); location.reload(); } }, 'Leave')),
+    h('p', { class: 'meta', style: 'margin:6px 0' }, user?.email || ''),
+    h('div', { class: 'row' }, invite, h('button', { class: 'btn danger', onclick: signOut }, 'Sign out')),
   );
 });
 
-if (!synced) start('local');
-else if (invite) join(invite);
-else if (mem.get('code')) start(mem.get('code'));
-else showJoin();
+boot();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

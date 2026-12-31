@@ -10,11 +10,15 @@ Shared lists for two. Plain HTML/CSS/JS, no build step.
 - `config.js` — Firebase config and TMDB key. `firestore.rules` — database rules.
 - `sw.js`, `manifest.webmanifest`, `icons/` — install and offline.
 
-## Turn on syncing (once)
+## Syncing and accounts (once)
 
 1. [console.firebase.google.com](https://console.firebase.google.com) → Add project (free Spark plan).
 2. Build → Firestore Database → Create database. Then Rules tab → paste `firestore.rules` → Publish.
-3. Project settings → Your apps → Web (`</>`) → register → copy the `firebaseConfig` values into `config.js`.
+3. Security → Authentication → Get started → Sign-in method → Email/Password → Enable.
+4. Project settings → Your apps → Web (`</>`) → register → copy the `firebaseConfig` values into `config.js`.
+
+The first account to sign in owns the lists. Everyone else needs an invite link from a member
+(people icon → Invite). Each link works once.
 
 ## Turn on movie lookup (once)
 
@@ -29,10 +33,8 @@ Any static HTTPS host works (GitHub Pages, Firebase Hosting, Netlify). Upload th
 
 ## Install
 
-- iPhone: open the site in Safari → Share → Add to Home Screen. Open it and tap **New**.
-- Android: open the invite link (people icon → Invite) in Chrome → menu → Install app.
-
-Anyone with the 12-character code can see and edit the lists, so only share it with each other.
+- iPhone: open the site in Safari → Share → Add to Home Screen, then sign in.
+- Android: open the site in Chrome → menu → Install app.
 
 ## Run locally
 

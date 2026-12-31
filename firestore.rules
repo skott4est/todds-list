@@ -1,15 +1,35 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // The 12-character code is the key: whoever has it can read and write that
-    // space. Spaces can't be listed, so a code can't be discovered.
-    match /spaces/{space} {
-      allow get: if true;
-      allow create: if space.matches('^[A-Z0-9]{12}$');
+    // One shared space, 'home'. Only signed-in members can touch its items.
+    // The first account to sign in creates the space and becomes its first
+    // member; everyone after that needs a single-use invite from a member.
+    function signedIn() { return request.auth != null; }
+    function home() { return /databases/$(database)/documents/spaces/home; }
+    function member() { return signedIn() && request.auth.uid in get(home()).data.members; }
+    function invitePath(token) { return /databases/$(database)/documents/spaces/home/invites/$(token); }
+
+    match /spaces/home {
+      allow get: if signedIn();
+      allow create: if signedIn() && request.resource.data.members == [request.auth.uid];
+      // Joining: add yourself, naming an invite that this same write deletes.
+      allow update: if signedIn()
+        && !(request.auth.uid in resource.data.members)
+        && request.resource.data.members == resource.data.members.concat([request.auth.uid])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'via'])
+        && request.resource.data.via is string
+        && exists(invitePath(request.resource.data.via))
+        && !existsAfter(invitePath(request.resource.data.via));
+
+      match /invites/{token} {
+        allow create: if member();
+        allow delete: if signedIn();
+      }
       match /items/{item} {
-        allow read, delete: if true;
-        allow create, update: if request.resource.data.text is string
-                              && request.resource.data.text.size() <= 500;
+        allow read, delete: if member();
+        allow create, update: if member()
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 500;
       }
     }
   }
