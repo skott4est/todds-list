@@ -1,6 +1,6 @@
 // Offline shell. Serves from cache, refreshes the cache in the background,
 // so a new version shows up the second time the app is opened.
-const CACHE = 'todd-v7';
+const CACHE = 'todd-v8';
 const SHELL = ['./', 'styles.css', 'app.js', 'store.js', 'lists.js', 'lookups.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
